@@ -15,8 +15,14 @@ logging.basicConfig(
 )
 logger = logging.getLogger("cleaner")
 
-# In-memory cache for CU rows per UE
+# In-memory cache of the latest CU-UP and CU-CP rows per UE (keyed by ran_ue_id).
+# CU-UP rows carry the PDCP volumes, CU-CP rows carry RRC.ConnMean and
+# MR.NRScSSSINR.*; both are merged into the DU row of the same UE.
 cu_cache = {}
+cucp_cache = {}
+
+# Columns never copied from a CU row into the DU row.
+NO_MERGE_FIELDS = {"timestamp", "UE ID type", "ran_ue_id"}
 
 def is_number(s):
     """Return True if s is numeric (int or float)."""
@@ -29,9 +35,17 @@ def is_number(s):
 
 def normalize_ue_id(row):
     """
-    Ensure ran_ue_id is numeric. If not, use gnb_cu_ue_f1ap or gnb_cu_cp_ue_e1ap.
+    Ensure ran_ue_id is numeric. The xApp prints it in hex ("a" for UE 10),
+    so decode it to decimal; if that fails, use gnb_cu_ue_f1ap or
+    gnb_cu_cp_ue_e1ap.
     """
     ran_ue_id = row.get("ran_ue_id", "")
+    if ran_ue_id:
+        try:
+            row["ran_ue_id"] = str(int(ran_ue_id, 16))
+            return row
+        except ValueError:
+            pass
     if not is_number(ran_ue_id):
         # Try alternative IDs
         alt = row.get("gnb_cu_ue_f1ap", "") or row.get("gnb_cu_cp_ue_e1ap", "")
@@ -60,18 +74,27 @@ def clean_kpm_file(input_file, output_file):
             if not ran_ue_id:
                 continue
 
-            # Step 2: Separate CU and DU
+            # Step 2: Separate CU-UP, CU-CP and DU rows
+            # (UE ID type: "gNB-CU-UP", "gNB" = CU-CP, "gNB-DU")
             if "CU" in ue_type:
                 cu_cache[ran_ue_id] = row
+            elif ue_type == "gNB":
+                cucp_cache[ran_ue_id] = row
             elif "DU" in ue_type:
                 merged = row.copy()
 
-                # Step 3: Merge CU metrics if available
-                if ran_ue_id in cu_cache:
-                    cu_row = cu_cache[ran_ue_id]
-                    merged["gnb_cu_cp_ue_e1ap"] = cu_row.get("gnb_cu_cp_ue_e1ap", "")
-                    merged["DRB.PdcpSduVolumeDL"] = cu_row.get("DRB.PdcpSduVolumeDL", "")
-                    merged["DRB.PdcpSduVolumeUL"] = cu_row.get("DRB.PdcpSduVolumeUL", "")
+                # Step 3: Merge every non-empty CU-UP / CU-CP column the DU
+                # row does not have (PDCP volumes, RRC.ConnMean,
+                # MR.NRScSSSINR.*, their UE IDs), so one row = one UE.
+                for cache in (cu_cache, cucp_cache):
+                    cu_row = cache.get(ran_ue_id)
+                    if not cu_row:
+                        continue
+                    for k, v in cu_row.items():
+                        if k in NO_MERGE_FIELDS or not v:
+                            continue
+                        if not merged.get(k):
+                            merged[k] = v
 
                 merged.pop("UE ID type", None)
                 cleaned_rows.append(merged)

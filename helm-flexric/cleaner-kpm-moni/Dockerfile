@@ -1,3 +1,5 @@
+# Build
+# docker build -t ddocker122/cleaner-kpm-moni:latest /home/lapdk/workspace/oai-v210/helm-flexric/cleaner-kpm-moni
 FROM python:3.11-slim
 
 WORKDIR /app

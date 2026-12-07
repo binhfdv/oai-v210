@@ -27,22 +27,80 @@ persistentVolume:
 # Dynamic metrics configuration
 metricsConfig:
   # This JSON defines all metrics and regex patterns
-  # (escaped backslashes for Helm/YAML compatibility)
+  # (escaped backslashes for Helm/YAML compatibility).
+  # Key order = CSV column order. JSON has no comments, so the grouping is
+  # documented here:
+  #
+  # UE identity (one CSV row per UE per E2 node report; the cleaner merges
+  # the CU-UP and CU-CP rows into the DU row of the same ran_ue_id):
+  #   UE ID type, gnb_cu_cp_ue_e1ap (CU-UP), gnb_cu_ue_f1ap (DU),
+  #   amf_ue_ngap_id (CU-CP), ran_ue_id (printed in hex by the xApp)
+  #
+  # UE-LEVEL metrics - a different value for each UE:
+  #   CU-UP : DRB.PdcpSduVolumeDL/UL
+  #   DU    : DRB.RlcSduDelayDl, DRB.UEThpDl/Ul, RRU.PrbTotDl/Ul,
+  #           TB.* (8 metrics), DRB.RlcPacketDropRateDl,
+  #           DRB.PacketLossRateUl, DRB.RlcSduLatencyDl
+  #   xApp  : Derived.* (computed from the UE's own metrics above)
+  #
+  # CELL-LEVEL metrics - one value for the whole cell (all slices share it),
+  # repeated identically in every UE's row of the same report:
+  #   CU-CP : RRC.ConnMean, MR.NRScSSSINR (SS-SINR distribution)
+  #   DU    : RRC.ConnMax, CARR.PDSCHMCSDist, CARR.PUSCHMCSDist,
+  #           L1M.SS-RSRP (SS-RSRP distribution)
+  #   Distributions are captured from their summary line as 3 columns:
+  #     .total = cumulative count since the node started
+  #     .delta = count in this report period
+  #     .mean  = mean MCS / RSRP [dBm] / SINR [dB] in this report period
+  #              (empty when .delta is 0)
   metricsJson: |
     {
       "UE ID type": "UE ID type = ([\\w-]+)",
       "gnb_cu_cp_ue_e1ap": "gnb_cu_cp_ue_e1ap = (\\d+)",
       "gnb_cu_ue_f1ap": "gnb_cu_ue_f1ap = (\\d+)",
+      "amf_ue_ngap_id": "amf_ue_ngap_id = (\\d+)",
       "ran_ue_id": "ran_ue_id = ([\\w-]+)",
+
       "DRB.PdcpSduVolumeDL": "DRB\\.PdcpSduVolumeDL = ([\\d.]+) \\[kb\\]",
       "DRB.PdcpSduVolumeUL": "DRB\\.PdcpSduVolumeUL = ([\\d.]+) \\[kb\\]",
       "DRB.RlcSduDelayDl": "DRB\\.RlcSduDelayDl = ([\\d.]+) \\[[μu]s\\]",
       "DRB.UEThpDl": "DRB\\.UEThpDl = ([\\d.]+) \\[kbps\\]",
       "DRB.UEThpUl": "DRB\\.UEThpUl = ([\\d.]+) \\[kbps\\]",
       "RRU.PrbTotDl": "RRU\\.PrbTotDl = ([\\d.]+) \\[PRBs\\]",
-      "RRU.PrbTotUl": "RRU\\.PrbTotUl = ([\\d.]+) \\[PRBs\\]"
+      "RRU.PrbTotUl": "RRU\\.PrbTotUl = ([\\d.]+) \\[PRBs\\]",
+      "TB.TotNbrDlInitial": "TB\\.TotNbrDlInitial = (-?\\d+) \\[TBs\\]",
+      "TB.IntialErrNbrDl": "TB\\.IntialErrNbrDl = (-?\\d+) \\[TBs\\]",
+      "TB.TotNbrDl.sum": "TB\\.TotNbrDl\\.sum = (-?\\d+) \\[TBs\\]",
+      "TB.ResidualErrNbrDl": "TB\\.ResidualErrNbrDl = (-?\\d+) \\[TBs\\]",
+      "TB.TotNbrUlInit": "TB\\.TotNbrUlInit = (-?\\d+) \\[TBs\\]",
+      "TB.ErrNbrUlInitial": "TB\\.ErrNbrUlInitial = (-?\\d+) \\[TBs\\]",
+      "TB.TotNbrUl.sum": "TB\\.TotNbrUl\\.sum = (-?\\d+) \\[TBs\\]",
+      "TB.ResidualErrNbrUl": "TB\\.ResidualErrNbrUl = (-?\\d+) \\[TBs\\]",
+      "DRB.RlcPacketDropRateDl": "DRB\\.RlcPacketDropRateDl = (-?\\d+) \\[1/1000\\]",
+      "DRB.PacketLossRateUl": "DRB\\.PacketLossRateUl = (-?\\d+) \\[1/1000\\]",
+      "DRB.RlcSduLatencyDl": "DRB\\.RlcSduLatencyDl = (-?\\d+) \\[[μu]s\\]",
+      "Derived.OverheadTaxDl": "Derived\\.OverheadTaxDl = ([-\\d.]+) \\[ratio\\]",
+      "Derived.OverheadTaxUl": "Derived\\.OverheadTaxUl = ([-\\d.]+) \\[ratio\\]",
+      "Derived.SpectralEfficiencyDl": "Derived\\.SpectralEfficiencyDl = ([-\\d.]+) \\[kbps/PRB\\]",
+      "Derived.SpectralEfficiencyUl": "Derived\\.SpectralEfficiencyUl = ([-\\d.]+) \\[kbps/PRB\\]",
+      "Derived.DelayLoadRatioDl": "Derived\\.DelayLoadRatioDl = ([-\\d.]+) \\[us/PRB\\]",
+
+      "RRC.ConnMean": "RRC\\.ConnMean = (-?\\d+) \\[UEs\\]",
+      "RRC.ConnMax": "RRC\\.ConnMax = (-?\\d+) \\[UEs\\]",
+      "CARR.PDSCHMCSDist.total": "CARR\\.PDSCHMCSDist = total (\\d+)",
+      "CARR.PDSCHMCSDist.delta": "CARR\\.PDSCHMCSDist = total \\d+ \\[[^\\]]*\\] delta (\\d+)",
+      "CARR.PDSCHMCSDist.mean": "CARR\\.PDSCHMCSDist = .* meanMCS ([-\\d.]+)",
+      "CARR.PUSCHMCSDist.total": "CARR\\.PUSCHMCSDist = total (\\d+)",
+      "CARR.PUSCHMCSDist.delta": "CARR\\.PUSCHMCSDist = total \\d+ \\[[^\\]]*\\] delta (\\d+)",
+      "CARR.PUSCHMCSDist.mean": "CARR\\.PUSCHMCSDist = .* meanMCS ([-\\d.]+)",
+      "L1M.SS-RSRP.total": "L1M\\.SS-RSRP = total (\\d+)",
+      "L1M.SS-RSRP.delta": "L1M\\.SS-RSRP = total \\d+ \\[[^\\]]*\\] delta (\\d+)",
+      "L1M.SS-RSRP.mean": "L1M\\.SS-RSRP = .* mean ([-\\d.]+) \\[dBm\\]",
+      "MR.NRScSSSINR.total": "MR\\.NRScSSSINR = total (\\d+)",
+      "MR.NRScSSSINR.delta": "MR\\.NRScSSSINR = total \\d+ \\[[^\\]]*\\] delta (\\d+)",
+      "MR.NRScSSSINR.mean": "MR\\.NRScSSSINR = .* mean ([-\\d.]+) \\[dB\\]"
     }
 
 
 nodeSelector:
-  node-role: {}
+  node-role: core

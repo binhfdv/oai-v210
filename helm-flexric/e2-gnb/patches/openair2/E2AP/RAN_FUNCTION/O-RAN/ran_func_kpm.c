@@ -60,19 +60,31 @@ static meas_data_lst_t fill_kpm_meas_data_item(const meas_info_format_1_lst_t* m
 {
   meas_data_lst_t data_item = {0};
 
-  // Measurement Record
-  data_item.meas_record_len = len;  // record data list length corresponds to info list length from action definition
+  /* Every requested metric carries at least one LabelInfoItem (E2SM-KPM
+     8.3.11 defines LabelInfoList as SIZE(1..maxnoLabelInfo), never empty).
+     A plain metric like RRC.ConnMean gets exactly one all-NULL label and is
+     reported once, same as before. A distribution metric like
+     CARR.PDSCHMCSDist is requested once per bin the xApp wants, each with
+     its own distBinX/Y/Z label, and reported once per bin - so the record
+     count is the sum of label counts, not just the number of metric names. */
+  size_t num_records = 0;
+  for (size_t i = 0; i < len; i++) {
+    assert(meas_info_lst[i].meas_type.type == NAME_MEAS_TYPE && "Only NAME supported");
+    num_records += meas_info_lst[i].label_info_lst_len;
+  }
 
-  data_item.meas_record_lst = calloc(len, sizeof(meas_record_lst_t));
+  data_item.meas_record_len = num_records;
+  data_item.meas_record_lst = calloc(num_records, sizeof(meas_record_lst_t));
   assert(data_item.meas_record_lst != NULL && "Memory exhausted");
 
+  num_records = 0;
   for (size_t i = 0; i < len; i++) {
-    // Measurement Type as requested in Action Definition
-    assert(meas_info_lst[i].meas_type.type == NAME_MEAS_TYPE && "Only NAME supported");
-
     char* meas_info_name_str = cp_ba_to_str(meas_info_lst[i].meas_type.name);
 
-    data_item.meas_record_lst[i] = get_kpm_meas_value(meas_info_name_str, gran_period_ms, ue_info, ue_idx);
+    for (size_t j = 0; j < meas_info_lst[i].label_info_lst_len; j++) {
+      data_item.meas_record_lst[num_records++] =
+          get_kpm_meas_value(meas_info_name_str, meas_info_lst[i].label_info_lst[j], gran_period_ms, ue_info, ue_idx);
+    }
 
     free(meas_info_name_str);
   }
@@ -111,6 +123,7 @@ static kpm_ind_msg_format_1_t fill_kpm_ind_msg_frm_1(cudu_ue_info_pair_t ue_info
 static cudu_ue_info_pair_t fill_ue_related_info(arr_ue_id_t* arr_ue_id, const size_t ue_idx)
 {
   cudu_ue_info_pair_t ue_info = {0};
+  ue_info.report_idx = ue_idx;
 
   if (arr_ue_id->ue_id[ue_idx].type == GNB_UE_ID_E2SM) {
     ue_info.rrc_ue_id = *arr_ue_id->ue_id[ue_idx].gnb.ran_ue_id;  // rrc_ue_id
@@ -167,7 +180,9 @@ static void capture_sst_sd(test_cond_value_t* test_cond_value, uint8_t *sst, uin
         DevAssert(test_cond_value->octet_string_value->len == 4);
         uint8_t *buf = test_cond_value->octet_string_value->buf;
         *sst = buf[0];
-        *sd = malloc(**sd);
+        /* Allocate by size, not by dereferencing the (still unset) pointer.
+           *sd is NULL at this point, so malloc(**sd) reads through NULL. */
+        *sd = malloc(sizeof(uint32_t));
         **sd = buf[1] << 16 | buf[2] << 8 | buf[3];
       }
       break;
@@ -210,6 +225,45 @@ static arr_ue_id_t filter_ues_by_s_nssai_in_cu(const test_info_lst_t test_info)
       pdusession_t *pdu = &ue->pduSession[p].param;
       if (nssai_matches(pdu->nssai, sst, sd)) {
         arr_ue_id.ue_id[arr_ue_id.sz] = fill_ue_id_data[ngran_gNB_CU](ue, 0, 0);
+
+        arr_ue_id.sz++;
+        break;
+      }
+    }
+    AssertFatal(arr_ue_id.sz < MAX_MOBILES_PER_GNB, "cannot have more UEs than global UE number maximum\n");
+  }
+
+  free(sd); // if NULL, nothing happens
+
+  return arr_ue_id;
+}
+
+/* Same UE matching as the CU variant, but emits a CU-CP UE ID rather than a CU
+   one. Needed now that the CU-CP serves RRC.ConnMean: the CU-CP has its own
+   E2SM UE ID case (it carries the gNB-CU-CP UE E1AP ID list), so reusing
+   filter_ues_by_s_nssai_in_cu() here would report the wrong UE ID type. */
+static arr_ue_id_t filter_ues_by_s_nssai_in_cucp(const test_info_lst_t test_info)
+{
+  assert(test_info.S_NSSAI == TRUE_TEST_COND_TYPE && "Must be true");
+  assert(test_info.test_cond != NULL && "Must be filled, even though it's optional by the specification");
+  assert(*test_info.test_cond == EQUAL_TEST_COND && "Currently support EQUAL test condition");
+  assert(test_info.test_cond_value != NULL && "Must be filled, even though it's optional by the specification");
+
+  uint8_t sst = 0;
+  uint32_t *sd = NULL;
+  capture_sst_sd(test_info.test_cond_value, &sst, &sd);
+
+  arr_ue_id_t arr_ue_id = {.sz = 0};
+  arr_ue_id.ue_id = calloc(MAX_MOBILES_PER_GNB, sizeof(ue_id_e2sm_t));
+  assert(arr_ue_id.ue_id != NULL);
+
+  struct rrc_gNB_ue_context_s* rrc_ue_context = NULL;
+  RB_FOREACH(rrc_ue_context, rrc_nr_ue_tree_s, &RC.nrrrc[0]->rrc_ue_head) {
+    gNB_RRC_UE_t *ue = &rrc_ue_context->ue_context;
+    for (int p = 0; p < ue->nb_of_pdusessions; ++p) {
+      pdusession_t *pdu = &ue->pduSession[p].param;
+      if (nssai_matches(pdu->nssai, sst, sd)) {
+        arr_ue_id.ue_id[arr_ue_id.sz] = fill_ue_id_data[ngran_gNB_CUCP](ue, 0, 0);
 
         arr_ue_id.sz++;
         break;
@@ -324,7 +378,10 @@ static ue_type_matcher match_s_nssai_test_cond_type[END_NGRAN_NODE_TYPE] =
   NULL,
   filter_ues_by_s_nssai_in_du_or_monolithic,
   NULL,
-  NULL, // for CU-CP we don't use this
+  /* CU-CP now serves RRC.ConnMean, so it needs a UE matcher for the Style-4
+     S-NSSAI condition. Without one, a CU-CP subscription is accepted but can
+     never produce an indication. */
+  filter_ues_by_s_nssai_in_cucp,
   filter_ues_by_s_nssai_in_cuup,
 };
 
@@ -439,8 +496,26 @@ static const char* kpm_meas_du[] = {
   "DRB.RlcPacketDropRateDl",
   "DRB.PacketLossRateUl",
   "DRB.RlcSduLatencyDl",
-  "RRC.ConnMean",
+  /* RRC.ConnMean moved to the CU-CP list: it is now derived from the RRC UE
+     tree (RC.nrrrc[0]), which does not exist on a split DU. RRC.ConnMax still
+     uses the DU-side MAC UE list and stays here. */
   "RRC.ConnMax",
+  /* CARR.PDSCHMCSDist/CARR.PUSCHMCSDist read the scheduler's per-slot MCS
+     histograms (RC.nrmac[0]), which only exist on the DU. L1M.SS-RSRP reads
+     a histogram from the same place, for the same reason. */
+  "CARR.PDSCHMCSDist",
+  "CARR.PUSCHMCSDist",
+  "L1M.SS-RSRP",
+  NULL,
+};
+
+/* Metrics available at CU-CP. RRC.ConnMean is time-averaged from the
+   per-second RRC connection-count samples (3GPP TS 28.552 5.1.1.4.1). */
+static const char* kpm_meas_cucp[] = {
+  "RRC.ConnMean",
+  /* MR.NRScSSSINR is built from RRC measurement reports (RC.nrrrc[0]),
+     same reason RRC.ConnMean lives here rather than on the DU. */
+  "MR.NRScSSSINR",
   NULL,
 };
 
@@ -466,6 +541,10 @@ static const char* kpm_meas_gnb[] = {
   "DRB.RlcSduLatencyDl",
   "RRC.ConnMean",
   "RRC.ConnMax",
+  "CARR.PDSCHMCSDist",
+  "CARR.PUSCHMCSDist",
+  "L1M.SS-RSRP",
+  "MR.NRScSSSINR",
   NULL,
 };
 
@@ -487,7 +566,7 @@ static const meas_list ran_def_kpm[END_NGRAN_NODE_TYPE] = {
     NULL,
     kpm_meas_du,
     NULL,
-    NULL, // at the moment, no measurement is implemented in CU-CP
+    kpm_meas_cucp, // RRC.ConnMean, sampled from the RRC UE tree
     kpm_meas_cuup,
 };
 

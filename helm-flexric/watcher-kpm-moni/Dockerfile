@@ -1,3 +1,5 @@
+# Build
+# docker build -t ddocker122/watcher-kpm-moni:latest /home/lapdk/workspace/oai-v210/helm-flexric/watcher-kpm-moni
 FROM python:3.11-slim
 
 ENV WATCH_NAMESPACE=oai

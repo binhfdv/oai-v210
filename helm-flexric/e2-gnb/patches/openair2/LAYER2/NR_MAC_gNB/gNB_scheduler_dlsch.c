@@ -1135,6 +1135,14 @@ void nr_schedule_ue_spec(module_id_t module_id,
     if (nr_get_code_rate_dl(sched_pdsch->mcs, current_BWP->mcsTableIdx) != R) {
       pdsch_pdu->mcsTable[0] = 0;
     }
+    /* CARR.PDSCHMCSDist (3GPP TS 28.552 5.1.1.12.1): add this PDSCH's RBs to
+       the bin for its final mcsIndex/mcsTable/nrOfLayers. RB-weighted, like
+       upstream and like CARR.PUSCHMCSDist - not a transmission count. */
+    if (nrOfLayers >= 1 && nrOfLayers <= NR_KPM_MAX_LAYERS
+        && pdsch_pdu->mcsTable[0] < NR_KPM_NB_MCS_TABLE_DL
+        && pdsch_pdu->mcsIndex[0] < NR_KPM_NB_MCS) {
+      gNB_mac->pdsch_mcs_dist[nrOfLayers - 1][pdsch_pdu->mcsTable[0]][pdsch_pdu->mcsIndex[0]] += sched_pdsch->rbSize;
+    }
     AssertFatal(harq!=NULL,"harq is null\n");
     AssertFatal(harq->round<gNB_mac->dl_bler.harq_round_max,"%d",harq->round);
     pdsch_pdu->rvIndex[0] = nr_rv_round_map[harq->round%4];

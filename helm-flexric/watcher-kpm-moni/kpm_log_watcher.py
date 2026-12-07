@@ -43,6 +43,9 @@ DEFAULT_METRICS = {
     "RRU.PrbTotUl": r"RRU\.PrbTotUl = ([\d.]+) \[PRBs\]"
 }
 
+# Fields whose match starts a new UE block (one per E2 node type).
+UE_ID_FIELDS = ["gnb_cu_ue_f1ap", "gnb_cu_cp_ue_e1ap", "amf_ue_ngap_id"]
+
 # --- Load dynamic fields configuration ---
 def load_metrics_config():
     fields_json = os.getenv("FIELDS_JSON")
@@ -126,10 +129,15 @@ def watch_xapp_logs(namespace="default"):
 
                     logger.debug(f"Line received: {line}")
 
-                    # Detect start of a new UE by gnb_cu_ue_f1ap or gnb_cu_cp_ue_e1ap
+                    # Detect start of a new UE block by its node-specific UE ID:
+                    # gnb_cu_ue_f1ap (DU), gnb_cu_cp_ue_e1ap (CU-UP) or
+                    # amf_ue_ngap_id (CU-CP, which carries RRC.ConnMean and
+                    # MR.NRScSSSINR). IDs missing from the config are skipped.
                     ue_match = None
-                    for ue_field in ["gnb_cu_ue_f1ap", "gnb_cu_cp_ue_e1ap"]:
-                        match = patterns.get(ue_field).search(line)
+                    for ue_field in UE_ID_FIELDS:
+                        if ue_field not in patterns:
+                            continue
+                        match = patterns[ue_field].search(line)
                         if match:
                             ue_id = match.group(1)
                             ue_match = (ue_field, ue_id)
@@ -158,7 +166,7 @@ def watch_xapp_logs(namespace="default"):
                     if current_ue:
                         matched_any = False
                         for field, pattern in patterns.items():
-                            if field in ["gnb_cu_ue_f1ap", "gnb_cu_cp_ue_e1ap", "UE ID type"]:
+                            if field in UE_ID_FIELDS or field == "UE ID type":
                                 continue
                             m = pattern.search(line)
                             if m:

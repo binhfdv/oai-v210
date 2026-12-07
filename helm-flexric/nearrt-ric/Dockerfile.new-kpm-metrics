@@ -114,10 +114,18 @@ COPY nearrt-ric/patches/examples/xApp/c/monitor/xapp_kpm_moni.c \
      /tmp/patches/xapp_kpm_moni.c
 COPY nearrt-ric/patches/examples/emulator/agent/sm_kpm.c \
      /tmp/patches/sm_kpm.c
+# FlexRIC overlay (flexric-patches/src, copied over src/):
+#   sm/kpm_sm/kpm_sm_v02.03: implements the distBinX/Y/Z + ssbIndex
+#     measurement labels (asserted "not implemented" upstream) and lets the
+#     encoder grow past 4 KiB - same overlay as in the gNB image;
+#   xApp/msg_generator_xapp.c: lifts the xApp library's 2 KiB cap on a
+#     subscription's action definition (one label per bin needs more).
+COPY nearrt-ric/flexric-patches/src /tmp/patches/flexric-src
 
+# Pinned to the slicing-spring-of-code tip the patches were made from.
 RUN git clone https://gitlab.eurecom.fr/mosaic5g/flexric && \
     cd flexric && \
-    git checkout slicing-spring-of-code && \
+    git checkout 7c57a6fb5bc30fe97cdbb534957866cefa92f343 && \
     # PRB reallocation patches
     cp /tmp/xapp_rc_slice_ctrl.c examples/xApp/c/ctrl/ && \
     cp /tmp/patches/map_xapps_sockaddr.c src/ric/iApp/map_xapps_sockaddr.c && \
@@ -125,6 +133,7 @@ RUN git clone https://gitlab.eurecom.fr/mosaic5g/flexric && \
     # New KPM metrics patches
     cp /tmp/patches/xapp_kpm_moni.c examples/xApp/c/monitor/xapp_kpm_moni.c && \
     cp /tmp/patches/sm_kpm.c examples/emulator/agent/sm_kpm.c && \
+    cp -r /tmp/patches/flexric-src/. src/ && \
     mkdir build && cd build && \
     cmake -DXAPP_MULTILANGUAGE=OFF -DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12 .. && make -j8 && make install
 

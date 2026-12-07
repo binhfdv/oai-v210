@@ -30,4 +30,4 @@ env:
   LOG_LEVEL: INFO
 
 nodeSelector:
-  node-role: {}
+  node-role: core
